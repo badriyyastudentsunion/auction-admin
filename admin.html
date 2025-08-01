@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Auction - Admin Panel</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
+    <style>
+        .student-card {
+            transition: all 0.3s ease;
+        }
+        .student-card:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 25px rgba(0,0,0,0.1);
+        }
+        .modal-overlay {
+            backdrop-filter: blur(5px);
+        }
+        .countdown-btn {
+            background: linear-gradient(45deg, #ff6b6b, #ff8e8e);
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <!-- Header -->
+    <header class="bg-white shadow-sm border-b">
+        <div class="max-w-7xl mx-auto px-4 py-4">
+            <div class="flex justify-between items-center">
+                <h1 class="text-2xl font-bold text-gray-800">Student Auction - Admin</h1>
+                <div class="flex gap-4">
+                    <input type="file" id="csvUpload" accept=".csv" class="hidden">
+                    <button onclick="document.getElementById('csvUpload').click()" 
+                            class="bg-blue-500 text-white px-4 py-2 rounded-lg hover:bg-blue-600 transition">
+                        Upload CSV
+                    </button>
+                    <button onclick="refreshData()" 
+                            class="bg-green-500 text-white px-4 py-2 rounded-lg hover:bg-green-600 transition">
+                        Refresh
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Team Credits -->
+    <div class="max-w-7xl mx-auto px-4 py-6">
+        <div class="bg-white rounded-lg shadow-sm p-6 mb-6">
+            <h2 class="text-xl font-semibold mb-4">Team Credits</h2>
+            <div id="teamCredits" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <!-- Team credits will be loaded here -->
+            </div>
+        </div>
+
+        <!-- Students Grid -->
+        <div class="bg-white rounded-lg shadow-sm p-6">
+            <h2 class="text-xl font-semibold mb-4">Students</h2>
+            <div id="studentsContainer">
+                <!-- Students will be loaded here -->
+            </div>
+        </div>
+    </div>
+
+    <!-- Selection Modal -->
+    <div id="selectionModal" class="fixed inset-0 bg-black bg-opacity-50 modal-overlay hidden z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-xl max-w-lg w-full p-6 transform transition-all">
+            <h3 class="text-xl font-bold mb-4">Student Details</h3>
+            <div id="selectedStudentInfo">
+                <!-- Selected student info will be loaded here -->
+            </div>
+            <div class="mt-6 flex gap-3">
+                <button onclick="closeModal()" 
+                        class="flex-1 bg-gray-300 text-gray-700 py-3 rounded-lg hover:bg-gray-400 transition font-semibold">
+                    Cancel
+                </button>
+                <button onclick="confirmSale()" 
+                        class="flex-1 bg-green-500 text-white py-3 rounded-lg hover:bg-green-600 transition font-semibold">
+                    Confirm Sale
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Supabase configuration
+        const supabaseUrl = 'https://cqbltdmplzuymcdnjpxw.supabase.co';
+        const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNxYmx0ZG1wbHp1eW1jZG5qcHh3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTM5NzYyMDUsImV4cCI6MjA2OTU1MjIwNX0.qtw3eC4RXbCkLWTM1HiY6mJYkhaf9LSI68ytPcutYYQ';
+        const supabase = window.supabase.createClient(supabaseUrl, supabaseKey);
+
+        let students = [];
+        let teams = [];
+        let selectedStudent = null;
+        let countdownActive = false;
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', async () => {
+            await loadData();
+            setupCSVUpload();
+        });
+
+        async function loadData() {
+            try {
+                // Load students
+                const { data: studentsData, error: studentsError } = await supabase
+                    .from('students')
+                    .select('*')
+                    .order('category')
+                    .order('base_price');
+
+                if (studentsError) throw studentsError;
+                students = studentsData || [];
+
+                // Load teams
+                const { data: teamsData, error: teamsError } = await supabase
+                    .from('teams')
+                    .select('*');
+
+                if (teamsError) throw teamsError;
+                teams = teamsData || [];
+
+                renderTeamCredits();
+                renderStudents();
+            } catch (error) {
+                console.error('Error loading data:', error);
+                alert('Error loading data: ' + error.message);
+            }
+        }
+
+        function renderTeamCredits() {
+            const container = document.getElementById('teamCredits');
+            const teamColors = { 'Red': 'bg-red-100 text-red-800', 'Blue': 'bg-blue-100 text-blue-800', 'Green': 'bg-green-100 text-green-800' };
+            
+            container.innerHTML = teams.map(team => `
+                <div class="p-4 rounded-lg ${teamColors[team.name] || 'bg-gray-100 text-gray-800'}">
+                    <h3 class="font-semibold">${team.name} Team</h3>
+                    <p class="text-2xl font-bold">₹${team.credit.toLocaleString()}</p>
+                </div>
+            `).join('');
+        }
+
+        function renderStudents() {
+            const container = document.getElementById('studentsContainer');
+            const categories = [...new Set(students.map(s => s.category))];
+            
+            container.innerHTML = categories.map(category => {
+                const categoryStudents = students.filter(s => s.category === category);
+                return `
+                    <div class="mb-6">
+                        <h3 class="text-lg font-semibold mb-3 text-gray-700">${category}</h3>
+                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                            ${categoryStudents.map(student => `
+                                <div class="student-card bg-white border rounded-lg p-4 ${student.auctioned ? 'opacity-50' : ''}">
+                                    <h4 class="font-semibold text-gray-800">${student.name}</h4>
+                                    <p class="text-sm text-gray-600 mb-2">${student.category}</p>
+                                    <p class="text-lg font-bold text-blue-600 mb-3">₹${student.base_price.toLocaleString()}</p>
+                                    ${student.auctioned ? 
+                                        `<div class="text-sm">
+                                            <p class="text-green-600 font-semibold">Sold for ₹${student.final_price?.toLocaleString()}</p>
+                                            <p class="text-gray-500">To: ${student.sold_to}</p>
+                                        </div>` :
+                                        `<button onclick="selectStudent('${student.id}')" 
+                                                class="w-full bg-blue-500 text-white py-2 rounded hover:bg-blue-600 transition">
+                                            Select
+                                        </button>`
+                                    }
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function selectStudent(studentId) {
+            selectedStudent = students.find(s => s.id === studentId);
+            if (!selectedStudent) return;
+
+            // Broadcast selection to public screen
+            await supabase.channel('auction_events').send({
+                type: 'broadcast',
+                event: 'student_selected',
+                payload: { student: selectedStudent }
+            });
+
+            showSelectionModal();
+        }
+
+        function showSelectionModal() {
+            const modal = document.getElementById('selectionModal');
+            const infoContainer = document.getElementById('selectedStudentInfo');
+            
+            infoContainer.innerHTML = `
+                <div class="space-y-4">
+                    <div class="text-center">
+                        <img src="https://ui-avatars.com/api/?name=${encodeURIComponent(selectedStudent.name)}&size=100&background=6366f1&color=fff" 
+                             class="w-24 h-24 rounded-full mx-auto mb-4">
+                        <h4 class="text-2xl font-bold text-gray-800">${selectedStudent.name}</h4>
+                        <p class="text-gray-600 text-lg">${selectedStudent.category}</p>
+                    </div>
+                    <div class="bg-blue-50 p-4 rounded-lg text-center">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Base Price</label>
+                        <p class="text-3xl font-bold text-blue-600">₹${selectedStudent.base_price.toLocaleString()}</p>
+                        <button onclick="startCountdown()" 
+                                class="countdown-btn text-white px-6 py-3 rounded-lg font-bold mt-3 hover:scale-105 transition-all shadow-lg">
+                            🚀 Start Countdown (90s)
+                        </button>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Final Price</label>
+                        <div class="flex gap-2 mt-1">
+                            <input type="number" id="finalPrice" value="${selectedStudent.base_price}" 
+                                   class="flex-1 border rounded-lg px-3 py-2" min="${selectedStudent.base_price}">
+                            <button onclick="addHundred()" 
+                                    class="bg-blue-500 text-white px-4 py-2 rounded-lg hover:bg-blue-600 transition">
+                                +100
+                            </button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Team</label>
+                        <select id="selectedTeam" class="w-full border rounded-lg px-3 py-2 mt-1">
+                            <option value="">Select Team</option>
+                            ${teams.map(team => `<option value="${team.name}">${team.name}</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+            `;
+            
+            modal.classList.remove('hidden');
+        }
+
+        async function closeModal() {
+            document.getElementById('selectionModal').classList.add('hidden');
+            selectedStudent = null;
+            countdownActive = false;
+            
+            // Broadcast to close public popup
+            await supabase.channel('auction_events').send({
+                type: 'broadcast',
+                event: 'close_popup',
+                payload: {}
+            });
+        }
+
+        async function startCountdown() {
+            if (countdownActive) return;
+            countdownActive = true;
+            
+            // Broadcast countdown start to public screen
+            await supabase.channel('auction_events').send({
+                type: 'broadcast',
+                event: 'countdown_start',
+                payload: { 
+                    student: selectedStudent,
+                    duration: 90 
+                }
+            });
+        }
+
+        function addHundred() {
+            const input = document.getElementById('finalPrice');
+            input.value = parseInt(input.value) + 100;
+        }
+
+        async function confirmSale() {
+            const finalPrice = parseInt(document.getElementById('finalPrice').value);
+            const teamName = document.getElementById('selectedTeam').value;
+            
+            if (!finalPrice || !teamName) {
+                alert('Please fill all fields');
+                return;
+            }
+
+            const selectedTeamData = teams.find(t => t.name === teamName);
+            if (selectedTeamData.credit < finalPrice) {
+                alert('Insufficient team credits!');
+                return;
+            }
+
+            try {
+                // Update student
+                const { error: studentError } = await supabase
+                    .from('students')
+                    .update({
+                        final_price: finalPrice,
+                        sold_to: teamName,
+                        auctioned: true
+                    })
+                    .eq('id', selectedStudent.id);
+
+                if (studentError) throw studentError;
+
+                // Update team credit
+                const { error: teamError } = await supabase
+                    .from('teams')
+                    .update({
+                        credit: selectedTeamData.credit - finalPrice
+                    })
+                    .eq('name', teamName);
+
+                if (teamError) throw teamError;
+
+                // Broadcast sale confirmation
+                await supabase.channel('auction_events').send({
+                    type: 'broadcast',
+                    event: 'sale_confirmed',
+                    payload: {
+                        student: selectedStudent,
+                        final_price: finalPrice,
+                        team: teamName
+                    }
+                });
+
+                closeModal();
+                await loadData();
+            } catch (error) {
+                console.error('Error confirming sale:', error);
+                alert('Error confirming sale: ' + error.message);
+            }
+        }
+
+        function setupCSVUpload() {
+            document.getElementById('csvUpload').addEventListener('change', async (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+
+                const text = await file.text();
+                const lines = text.split('\n');
+                const headers = lines[0].split(',');
+                
+                const studentsToInsert = [];
+                for (let i = 1; i < lines.length; i++) {
+                    const values = lines[i].split(',');
+                    if (values.length >= 3) {
+                        studentsToInsert.push({
+                            name: values[0].trim(),
+                            category: values[1].trim(),
+                            base_price: parseInt(values[2].trim())
+                        });
+                    }
+                }
+
+                try {
+                    const { error } = await supabase
+                        .from('students')
+                        .insert(studentsToInsert);
+
+                    if (error) throw error;
+                    
+                    alert('CSV uploaded successfully!');
+                    await loadData();
+                } catch (error) {
+                    console.error('Error uploading CSV:', error);
+                    alert('Error uploading CSV: ' + error.message);
+                }
+            });
+        }
+
+        async function refreshData() {
+            await loadData();
+        }
+    </script>
+</body>
+</html>
